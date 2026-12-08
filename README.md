@@ -10,7 +10,9 @@ A standalone Home Assistant Lovelace card for a cumulative solar-energy sensor. 
 
 The card requests daily `change` statistics for the source entity and renders the selected month from its first through its last calendar day. The current month includes future dates, which remain blank until statistics are available. The cumulative line starts at the beginning of the selected month. Dates are interpreted in Home Assistant's configured time zone. Missing statistics are shown as gaps rather than assumed to be zero.
 
-When `monthly_targets` is configured, the daily-needed line shows the average production required per remaining day to meet that month's target. The target-pace line shows the ideal cumulative total for each day, increasing evenly from zero to the monthly target. Both target lines use the same unit as the source sensor.
+When `monthly_targets` is configured, the daily-needed line is fixed at that month's target divided by the number of calendar days in the month. The target-pace line shows the ideal cumulative total for each day, increasing evenly from zero to the monthly target. Both target lines use the same unit as the source sensor.
+
+The summary below the title compares the current month's actual total with the target pace through today, showing the difference in energy and as a percentage of that pace. For a previous month, it compares the completed monthly total with the full target. A comparison is omitted when the required daily statistics are incomplete.
 
 ## Install with HACS
 

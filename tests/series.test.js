@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import {
   buildMonthOptions,
   buildMonthlySeries,
+  calculateTargetPerformance,
   validateMonthlyTargets,
 } from "../solar-production-card.js";
 
@@ -59,7 +60,7 @@ test("assigns statistics to days using Home Assistant's time zone", () => {
   assert.equal(series[0].cumulative, 6);
 });
 
-test("calculates daily yield needed and future target pace from the selected month's target", () => {
+test("shows a fixed daily target and a cumulative target pace for the selected month", () => {
   const rows = [
     { start: Date.parse("2026-02-01T00:00:00Z"), change: 5 },
     { start: Date.parse("2026-02-02T00:00:00Z"), change: 10 },
@@ -76,13 +77,14 @@ test("calculates daily yield needed and future target pace from the selected mon
   assert.equal(series[0].dailyNeeded, 290 / 28);
   assert.equal(series[0].targetPace, 290 / 28);
   assert.equal(series[1].cumulative, 15);
-  assert.equal(series[1].dailyNeeded, (290 - 5) / 27);
+  assert.equal(series[1].dailyNeeded, 290 / 28);
   assert.equal(series[2].production, null);
-  assert.equal(series[2].dailyNeeded, (290 - 15) / 26);
+  assert.equal(series[2].dailyNeeded, 290 / 28);
+  assert.equal(series[27].dailyNeeded, 290 / 28);
   assert.equal(series[27].targetPace, 290);
 });
 
-test("sets the daily requirement to zero after the target is exceeded", () => {
+test("keeps the daily target line fixed even after actual production exceeds the target", () => {
   const series = buildMonthlySeries(
     [{ start: Date.parse("2026-04-01T00:00:00Z"), change: 200 }],
     "2026-04",
@@ -92,7 +94,8 @@ test("sets the daily requirement to zero after the target is exceeded", () => {
   );
 
   assert.equal(series[0].dailyNeeded, 100 / 30);
-  assert.equal(series[1].dailyNeeded, 0);
+  assert.equal(series[1].dailyNeeded, 100 / 30);
+  assert.equal(series[29].dailyNeeded, 100 / 30);
 });
 
 test("validates a full set of non-negative monthly targets", () => {
@@ -105,5 +108,39 @@ test("validates a full set of non-negative monthly targets", () => {
   assert.throws(
     () => validateMonthlyTargets({ ...targets, "02": -1 }),
     /month keys "01" through "12"/,
+  );
+});
+
+test("compares the current month with today's target pace", () => {
+  const performance = calculateTargetPerformance(
+    [{ date: "2026-12-08", cumulative: 105, targetPace: 100 }],
+    "2026-12",
+    "2026-12-08",
+    310,
+  );
+
+  assert.deepEqual(performance, {
+    difference: 5,
+    percent: 5,
+    isCurrentMonth: true,
+  });
+});
+
+test("compares a completed month with its full target and requires complete statistics", () => {
+  const series = [
+    { date: "2026-11-30", cumulative: 90 },
+  ];
+  assert.deepEqual(
+    calculateTargetPerformance(series, "2026-11", "2026-12-08", 100),
+    { difference: -10, percent: -10, isCurrentMonth: false },
+  );
+  assert.equal(
+    calculateTargetPerformance(
+      [{ date: "2026-11-30", cumulative: null }],
+      "2026-11",
+      "2026-12-08",
+      100,
+    ),
+    null,
   );
 });

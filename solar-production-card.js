@@ -51,7 +51,6 @@ export function buildMonthlySeries(rows, monthKey, timeZone, monthlyTarget, now 
     const date = `${monthKey}-${String(day).padStart(2, "0")}`;
     const change = changes.get(date);
     const isFutureDate = monthKey === currentMonth && date > today;
-    const totalBeforeDay = total;
     if (change === undefined && !isFutureDate) {
       complete = false;
     } else if (complete) {
@@ -61,14 +60,39 @@ export function buildMonthlySeries(rows, monthKey, timeZone, monthlyTarget, now 
       date,
       production: change ?? null,
       cumulative: change !== undefined && complete ? total : null,
-      dailyNeeded: monthlyTarget === undefined || !complete
-        ? null
-        : Math.max(0, monthlyTarget - (isFutureDate ? total : totalBeforeDay)) / (dayCount - day + 1),
+      dailyNeeded: monthlyTarget === undefined ? null : monthlyTarget / dayCount,
       targetPace: monthlyTarget === undefined ? null : monthlyTarget * day / dayCount,
     });
   }
 
   return daily;
+}
+
+export function calculateTargetPerformance(series, selectedMonth, today, monthlyTarget) {
+  if (monthlyTarget === undefined) {
+    return null;
+  }
+
+  const isCurrentMonth = selectedMonth === today.slice(0, 7);
+  const actualPoint = isCurrentMonth
+    ? series.find((point) => point.date === today)
+    : series.at(-1);
+  if (actualPoint?.cumulative === null || actualPoint?.cumulative === undefined) {
+    return null;
+  }
+
+  const expected = isCurrentMonth ? actualPoint.targetPace : monthlyTarget;
+  if (typeof expected !== "number" || !Number.isFinite(expected)) {
+    return null;
+  }
+
+  const difference = actualPoint.cumulative - expected;
+  const normalizedDifference = Math.abs(difference) < 1e-9 ? 0 : difference;
+  return {
+    difference: normalizedDifference,
+    percent: expected === 0 ? null : (normalizedDifference / expected) * 100,
+    isCurrentMonth,
+  };
 }
 
 function svgElement(name, attributes = {}, text) {
@@ -131,6 +155,9 @@ class SolarProductionCard extends CardElementBase {
         h2 { color: var(--primary-text-color); font-size: 1.15rem; font-weight: 500; margin: 0; }
         .summary { color: var(--primary-text-color); font-size: 1.05rem; font-weight: 500; text-align: right; white-space: nowrap; }
         .summary-label { color: var(--secondary-text-color); display: block; font-size: .75rem; font-weight: 400; }
+        .performance { color: var(--secondary-text-color); display: block; font-size: .75rem; font-weight: 500; }
+        .performance.ahead { color: var(--success-color, #43a047); }
+        .performance.behind { color: var(--error-color, #db4437); }
         .toolbar { align-items: center; display: flex; gap: 8px; justify-content: flex-end; margin-top: 12px; }
         .toolbar label { color: var(--secondary-text-color); font-size: .85rem; }
         select { background: var(--card-background-color); border: 1px solid var(--divider-color); border-radius: 4px; color: var(--primary-text-color); font: inherit; max-width: 100%; padding: 6px 10px; }
@@ -363,29 +390,61 @@ class SolarProductionCard extends CardElementBase {
       return;
     }
 
-    const currentMonth = localDateKey(new Date(), timeZone).slice(0, 7);
-    const latestTotal = [...this._series].reverse().find(
-      (point) => point.cumulative !== null,
-    )?.cumulative;
-    if (latestTotal !== undefined) {
-      const [year, month] = this._selectedMonth.split("-").map(Number);
-      const monthLabel = new Intl.DateTimeFormat(language, {
-        month: "long",
-        year: "numeric",
-        timeZone: "UTC",
-      }).format(new Date(Date.UTC(year, month - 1, 1, 12)));
-      const value = document.createElement("span");
-      value.textContent = `${numberFormat.format(latestTotal)} ${unit}`;
-      const label = document.createElement("span");
-      label.className = "summary-label";
-      const periodLabel = this._selectedMonth === currentMonth
-        ? `${monthLabel} to date`
-        : `${monthLabel} total`;
-      const targetLabel = monthlyTarget === undefined
-        ? ""
-        : ` - target ${numberFormat.format(monthlyTarget)} ${unit}`;
-      label.textContent = `${periodLabel}${targetLabel}`;
-      summary.append(value, label);
+    const today = localDateKey(new Date(), timeZone);
+    const isCurrentMonth = this._selectedMonth === today.slice(0, 7);
+    const actualPoint = isCurrentMonth
+      ? this._series.find((point) => point.date === today)
+      : this._series.at(-1);
+    const [year, month] = this._selectedMonth.split("-").map(Number);
+    const monthLabel = new Intl.DateTimeFormat(language, {
+      month: "long",
+      year: "numeric",
+      timeZone: "UTC",
+    }).format(new Date(Date.UTC(year, month - 1, 1, 12)));
+    const value = document.createElement("span");
+    value.textContent = actualPoint?.cumulative === null || actualPoint?.cumulative === undefined
+      ? "—"
+      : `${numberFormat.format(actualPoint.cumulative)} ${unit}`;
+    const label = document.createElement("span");
+    label.className = "summary-label";
+    const periodLabel = isCurrentMonth ? `${monthLabel} to date` : `${monthLabel} total`;
+    const targetLabel = monthlyTarget === undefined
+      ? ""
+      : ` - target ${numberFormat.format(monthlyTarget)} ${unit}`;
+    label.textContent = `${periodLabel}${targetLabel}`;
+    summary.append(value, label);
+
+    if (monthlyTarget !== undefined) {
+      const signedNumberFormat = new Intl.NumberFormat(language, {
+        maximumFractionDigits: 1,
+        signDisplay: "always",
+      });
+      const performanceResult = calculateTargetPerformance(
+        this._series,
+        this._selectedMonth,
+        today,
+        monthlyTarget,
+      );
+      const performance = document.createElement("span");
+      performance.className = "performance";
+      if (performanceResult) {
+        const { difference, percent, isCurrentMonth: current } = performanceResult;
+        const status = difference === 0
+          ? current ? "On pace" : "Target met"
+          : difference > 0
+            ? current ? "Ahead of pace" : "Over target"
+            : current ? "Behind pace" : "Under target";
+        performance.classList.add(
+          difference === 0 ? "on-target" : difference > 0 ? "ahead" : "behind",
+        );
+        const percentText = percent === null
+          ? ""
+          : ` (${signedNumberFormat.format(percent)}%)`;
+        performance.textContent = `${status}: ${signedNumberFormat.format(difference)} ${unit}${percentText}`;
+      } else {
+        performance.textContent = "Comparison unavailable (statistics incomplete)";
+      }
+      summary.append(performance);
     }
 
     if (!this._series.some((point) => point.production !== null)) {
