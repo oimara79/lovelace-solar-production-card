@@ -1,0 +1,5 @@
+# Lovelace card configuration. See README.md for installation instructions.
+type: custom:solar-production-card
+entity: sensor.solar_panel_production_kwh
+title: Solar production
+days: 30
