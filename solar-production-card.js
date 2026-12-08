@@ -1,5 +1,5 @@
-const DEFAULT_DAYS = 30;
-const MAX_DAYS = 90;
+const DEFAULT_MONTHS_TO_SHOW = 24;
+const MAX_MONTHS_TO_SHOW = 120;
 const SVG_NS = "http://www.w3.org/2000/svg";
 const CardElementBase = typeof HTMLElement === "undefined" ? class {} : HTMLElement;
 
@@ -14,20 +14,23 @@ function localDateKey(date, timeZone) {
   return `${values.year}-${values.month}-${values.day}`;
 }
 
-function shiftDateKey(dateKey, days) {
-  const [year, month, day] = dateKey.split("-").map(Number);
-  const date = new Date(Date.UTC(year, month - 1, day + days));
-  return `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, "0")}-${String(date.getUTCDate()).padStart(2, "0")}`;
+function shiftMonthKey(monthKey, months) {
+  const [year, month] = monthKey.split("-").map(Number);
+  const date = new Date(Date.UTC(year, month - 1 + months, 1));
+  return `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, "0")}`;
 }
 
-function monthStart(dateKey) {
-  return `${dateKey.slice(0, 7)}-01`;
+function daysInMonth(monthKey) {
+  const [year, month] = monthKey.split("-").map(Number);
+  return new Date(Date.UTC(year, month, 0)).getUTCDate();
 }
 
-export function buildDailySeries(rows, now, days, timeZone) {
-  const today = localDateKey(now, timeZone);
-  const firstDay = shiftDateKey(today, 1 - days);
-  const firstMonth = monthStart(firstDay);
+export function buildMonthOptions(now, timeZone, count = DEFAULT_MONTHS_TO_SHOW) {
+  const currentMonth = localDateKey(now, timeZone).slice(0, 7);
+  return Array.from({ length: count }, (_, index) => shiftMonthKey(currentMonth, -index));
+}
+
+export function buildMonthlySeries(rows, monthKey, timeZone) {
   const changes = new Map();
 
   for (const row of rows) {
@@ -38,38 +41,22 @@ export function buildDailySeries(rows, now, days, timeZone) {
   }
 
   const daily = [];
-  const cumulativeByDate = new Map();
-  let date = firstMonth;
-  let activeMonth;
   let total = 0;
   let complete = true;
 
-  while (date <= today) {
-    const currentMonth = date.slice(0, 7);
-    if (currentMonth !== activeMonth) {
-      activeMonth = currentMonth;
-      total = 0;
-      complete = true;
-    }
-
+  for (let day = 1; day <= daysInMonth(monthKey); day += 1) {
+    const date = `${monthKey}-${String(day).padStart(2, "0")}`;
     const change = changes.get(date);
     if (change === undefined) {
       complete = false;
     } else if (complete) {
       total += change;
     }
-    cumulativeByDate.set(date, complete ? total : null);
-    date = shiftDateKey(date, 1);
-  }
-
-  date = firstDay;
-  while (date <= today) {
     daily.push({
       date,
-      production: changes.get(date) ?? null,
-      cumulative: cumulativeByDate.get(date) ?? null,
+      production: change ?? null,
+      cumulative: complete ? total : null,
     });
-    date = shiftDateKey(date, 1);
   }
 
   return daily;
@@ -95,6 +82,8 @@ class SolarProductionCard extends CardElementBase {
     this._series = undefined;
     this._error = undefined;
     this._requestId = 0;
+    this._selectedMonth = undefined;
+    this._monthOptionsKey = undefined;
 
     this.shadowRoot.innerHTML = `
       <style>
@@ -105,6 +94,9 @@ class SolarProductionCard extends CardElementBase {
         h2 { color: var(--primary-text-color); font-size: 1.15rem; font-weight: 500; margin: 0; }
         .summary { color: var(--primary-text-color); font-size: 1.05rem; font-weight: 500; text-align: right; white-space: nowrap; }
         .summary-label { color: var(--secondary-text-color); display: block; font-size: .75rem; font-weight: 400; }
+        .toolbar { align-items: center; display: flex; gap: 8px; justify-content: flex-end; margin-top: 12px; }
+        .toolbar label { color: var(--secondary-text-color); font-size: .85rem; }
+        select { background: var(--card-background-color); border: 1px solid var(--divider-color); border-radius: 4px; color: var(--primary-text-color); font: inherit; max-width: 100%; padding: 6px 10px; }
         .legend { color: var(--secondary-text-color); display: flex; flex-wrap: wrap; font-size: .8rem; gap: 16px; margin: 14px 0 0; }
         .legend-item { align-items: center; display: inline-flex; gap: 7px; }
         .bar-key { background: var(--info-color, #44739e); border-radius: 2px; height: 10px; width: 10px; }
@@ -130,12 +122,25 @@ class SolarProductionCard extends CardElementBase {
             <h2></h2>
             <div class="summary"></div>
           </div>
+          <div class="toolbar">
+            <label for="month-select">Month</label>
+            <select id="month-select" aria-label="Choose production month"></select>
+          </div>
           <div class="message" aria-live="polite"></div>
           <div class="chart"></div>
           <div class="legend"></div>
         </div>
       </ha-card>
     `;
+
+    this.shadowRoot.querySelector("#month-select").addEventListener("change", (event) => {
+      this._selectedMonth = event.target.value;
+      this._series = undefined;
+      this._error = undefined;
+      this._loadKey = undefined;
+      this._render();
+      this._maybeLoad();
+    });
   }
 
   setConfig(config) {
@@ -145,15 +150,15 @@ class SolarProductionCard extends CardElementBase {
     if (typeof config.entity !== "string" || !/^[a-z0-9_]+\.[a-z0-9_]+$/.test(config.entity)) {
       throw new Error("Solar Production Card: set 'entity' to a sensor entity ID.");
     }
-    const days = config.days ?? DEFAULT_DAYS;
-    if (!Number.isInteger(days) || days < 7 || days > MAX_DAYS) {
-      throw new Error(`Solar Production Card: 'days' must be an integer from 7 to ${MAX_DAYS}.`);
+    const monthsToShow = config.months_to_show ?? DEFAULT_MONTHS_TO_SHOW;
+    if (!Number.isInteger(monthsToShow) || monthsToShow < 1 || monthsToShow > MAX_MONTHS_TO_SHOW) {
+      throw new Error(`Solar Production Card: 'months_to_show' must be an integer from 1 to ${MAX_MONTHS_TO_SHOW}.`);
     }
     if (config.title !== undefined && typeof config.title !== "string") {
       throw new Error("Solar Production Card: 'title' must be a string.");
     }
 
-    this._config = { ...config, days };
+    this._config = { ...config, months_to_show: monthsToShow };
     this._series = undefined;
     this._error = undefined;
     this._loadKey = undefined;
@@ -180,6 +185,9 @@ class SolarProductionCard extends CardElementBase {
   }
 
   set hass(hass) {
+    if (!this._hass) {
+      this._selectedMonth = undefined;
+    }
     this._hass = hass;
     this._render();
     this._maybeLoad();
@@ -201,11 +209,15 @@ class SolarProductionCard extends CardElementBase {
     const timeZone = this._hass.config?.time_zone || "UTC";
     const now = new Date();
     const currentState = this._hass.states[this._config.entity];
+    const currentMonth = localDateKey(now, timeZone).slice(0, 7);
+    const monthKey = this._selectedMonth || currentMonth;
     const loadKey = [
       this._config.entity,
-      this._config.days,
-      localDateKey(now, timeZone),
-      currentState?.last_updated ?? currentState?.state ?? "unavailable",
+      monthKey,
+      timeZone,
+      monthKey === currentMonth
+        ? currentState?.last_updated ?? currentState?.state ?? "unavailable"
+        : "",
     ].join("|");
     if (loadKey === this._loadKey) {
       return;
@@ -213,16 +225,16 @@ class SolarProductionCard extends CardElementBase {
 
     this._loadKey = loadKey;
     const requestId = ++this._requestId;
-    const chartStart = shiftDateKey(localDateKey(now, timeZone), 1 - this._config.days);
-    const requestStart = new Date(`${monthStart(chartStart)}T00:00:00Z`);
-    requestStart.setUTCDate(requestStart.getUTCDate() - 2);
+    const [year, month] = monthKey.split("-").map(Number);
+    const requestStart = new Date(Date.UTC(year, month - 1, 1) - 2 * 86400000);
+    const requestEnd = new Date(Date.UTC(year, month, 3));
 
     this._error = undefined;
     this._render();
     this._hass.callWS({
       type: "recorder/statistics_during_period",
       start_time: requestStart.toISOString(),
-      end_time: new Date(now.getTime() + 86400000).toISOString(),
+      end_time: requestEnd.toISOString(),
       statistic_ids: [this._config.entity],
       period: "day",
       types: ["change"],
@@ -234,7 +246,7 @@ class SolarProductionCard extends CardElementBase {
       if (!Array.isArray(rows)) {
         throw new Error(`No long-term statistics found for ${this._config.entity}.`);
       }
-      this._series = buildDailySeries(rows, now, this._config.days, timeZone);
+      this._series = buildMonthlySeries(rows, monthKey, timeZone);
       this._error = undefined;
       this._render();
     }).catch((error) => {
@@ -257,9 +269,35 @@ class SolarProductionCard extends CardElementBase {
     const message = this.shadowRoot.querySelector(".message");
     const chart = this.shadowRoot.querySelector(".chart");
     const legend = this.shadowRoot.querySelector(".legend");
+    const monthSelector = this.shadowRoot.querySelector("#month-select");
     const entity = this._hass?.states[this._config.entity];
     const unit = this._config.unit || entity?.attributes?.unit_of_measurement || "kWh";
     const language = this._hass?.locale?.language || navigator.language;
+    const timeZone = this._hass?.config?.time_zone || "UTC";
+    const monthOptions = buildMonthOptions(
+      new Date(),
+      timeZone,
+      this._config.months_to_show,
+    );
+    const monthOptionsKey = `${language}|${monthOptions.join("|")}`;
+    if (!this._selectedMonth || !monthOptions.includes(this._selectedMonth)) {
+      this._selectedMonth = monthOptions[0];
+    }
+    if (this._monthOptionsKey !== monthOptionsKey) {
+      monthSelector.replaceChildren(...monthOptions.map((monthKey) => {
+        const [year, month] = monthKey.split("-").map(Number);
+        const option = document.createElement("option");
+        option.value = monthKey;
+        option.textContent = new Intl.DateTimeFormat(language, {
+          month: "long",
+          year: "numeric",
+          timeZone: "UTC",
+        }).format(new Date(Date.UTC(year, month - 1, 1, 12)));
+        return option;
+      }));
+      this._monthOptionsKey = monthOptionsKey;
+    }
+    monthSelector.value = this._selectedMonth;
     const numberFormat = new Intl.NumberFormat(language, { maximumFractionDigits: 1 });
 
     title.textContent = this._config.title || "Solar production";
@@ -282,21 +320,24 @@ class SolarProductionCard extends CardElementBase {
       return;
     }
 
-    const timeZone = this._hass?.config?.time_zone || "UTC";
     const currentMonth = localDateKey(new Date(), timeZone).slice(0, 7);
     const latestTotal = [...this._series].reverse().find(
-      (point) => point.date.startsWith(currentMonth) && point.cumulative !== null,
+      (point) => point.cumulative !== null,
     )?.cumulative;
     if (latestTotal !== undefined) {
-      const month = new Intl.DateTimeFormat(language, {
+      const [year, month] = this._selectedMonth.split("-").map(Number);
+      const monthLabel = new Intl.DateTimeFormat(language, {
         month: "long",
+        year: "numeric",
         timeZone,
-      }).format(new Date());
+      }).format(new Date(Date.UTC(year, month - 1, 1, 12)));
       const value = document.createElement("span");
       value.textContent = `${numberFormat.format(latestTotal)} ${unit}`;
       const label = document.createElement("span");
       label.className = "summary-label";
-      label.textContent = `${month} to date`;
+      label.textContent = this._selectedMonth === currentMonth
+        ? `${monthLabel} to date`
+        : `${monthLabel} total`;
       summary.append(value, label);
     }
 
@@ -309,7 +350,7 @@ class SolarProductionCard extends CardElementBase {
     chart.append(this._createChart(numberFormat, unit, language));
     legend.append(
       this._legendItem("bar-key", "Daily production"),
-      this._legendItem("line-key", "Month-to-date"),
+      this._legendItem("line-key", "Cumulative energy"),
     );
   }
 
@@ -337,7 +378,7 @@ class SolarProductionCard extends CardElementBase {
     const svg = svgElement("svg", {
       viewBox: `0 0 ${width} ${height}`,
       role: "img",
-      "aria-label": `Daily solar production in ${unit} with month-to-date cumulative production`,
+      "aria-label": `Daily solar production in ${unit} with cumulative monthly production`,
     });
     const baseline = margin.top + plotHeight;
     const tickCount = 4;
@@ -354,7 +395,7 @@ class SolarProductionCard extends CardElementBase {
         x: width - margin.right,
         y: 14,
         "text-anchor": "end",
-      }, `Month-to-date (${unit})`),
+      }, `Cumulative (${unit})`),
     );
 
     for (let tick = 0; tick <= tickCount; tick += 1) {
@@ -368,6 +409,9 @@ class SolarProductionCard extends CardElementBase {
         svgElement("text", { class: "axis", x: width - margin.right + 8, y: y + 4, "text-anchor": "start" }, numberFormat.format(rightValue)),
       );
     }
+    const dateLabelIndexes = new Set(
+      Array.from({ length: 6 }, (_, index) => Math.round(index * (this._series.length - 1) / 5)),
+    );
     this._series.forEach((point, index) => {
       const center = margin.left + step * (index + 0.5);
       if (point.production !== null) {
@@ -389,9 +433,7 @@ class SolarProductionCard extends CardElementBase {
         svg.append(bar);
       }
 
-      if (index % 6 === 0 || (
-        index === this._series.length - 1 && index % 6 >= 3
-      )) {
+      if (dateLabelIndexes.has(index)) {
         const labelDate = new Intl.DateTimeFormat(language, {
           month: "short",
           day: "numeric",

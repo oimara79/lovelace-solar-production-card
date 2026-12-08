@@ -2,4 +2,4 @@
 type: custom:solar-production-card
 entity: sensor.solar_panel_production_kwh
 title: Solar production
-days: 30
+months_to_show: 24
