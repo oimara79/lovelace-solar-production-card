@@ -1,53 +1,109 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { buildDailySeries } from "../solar-production-card.js";
+import {
+  buildMonthOptions,
+  buildMonthlySeries,
+  validateMonthlyTargets,
+} from "../solar-production-card.js";
 
-test("builds a rolling window and resets the cumulative line each month", () => {
-  const rows = Array.from({ length: 32 }, (_, index) => ({
-    start: Date.parse("2026-11-01T00:00:00Z") + index * 86400000,
-    change: 0,
+test("builds a full leap-year February with cumulative totals", () => {
+  const rows = Array.from({ length: 29 }, (_, index) => ({
+    start: Date.parse("2024-02-01T00:00:00Z") + index * 86400000,
+    change: index === 0 ? 2 : 1,
   }));
-  rows[28].change = 2;
-  rows[29].change = 3;
-  rows[30].change = 4;
-  rows[31].change = 5;
 
-  const series = buildDailySeries(rows, new Date("2026-12-02T12:00:00Z"), 7, "UTC");
+  const series = buildMonthlySeries(rows, "2024-02", "UTC", 290, new Date("2024-02-29T12:00:00Z"));
 
-  assert.equal(series.length, 7);
-  assert.deepEqual(series.slice(-4), [
-    { date: "2026-11-29", production: 2, cumulative: 2 },
-    { date: "2026-11-30", production: 3, cumulative: 5 },
-    { date: "2026-12-01", production: 4, cumulative: 4 },
-    { date: "2026-12-02", production: 5, cumulative: 9 },
-  ]);
+  assert.equal(series.length, 29);
+  assert.equal(series[0].date, "2024-02-01");
+  assert.equal(series[0].cumulative, 2);
+  assert.equal(series[28].date, "2024-02-29");
+  assert.equal(series[28].cumulative, 30);
+  assert.equal(series[28].targetPace, 290);
 });
 
-test("leaves missing daily statistics empty rather than inventing production", () => {
+test("keeps month boundaries and does not invent cumulative production across missing statistics", () => {
   const rows = [
+    { start: Date.parse("2026-11-30T00:00:00Z"), change: 3 },
     { start: Date.parse("2026-12-01T00:00:00Z"), change: 4 },
     { start: Date.parse("2026-12-03T00:00:00Z"), change: 2 },
   ];
 
-  const series = buildDailySeries(rows, new Date("2026-12-03T12:00:00Z"), 3, "UTC");
+  const series = buildMonthlySeries(rows, "2026-12", "UTC");
 
-  assert.deepEqual(series, [
-    { date: "2026-12-01", production: 4, cumulative: 4 },
-    { date: "2026-12-02", production: null, cumulative: null },
-    { date: "2026-12-03", production: 2, cumulative: null },
+  assert.equal(series.length, 31);
+  assert.deepEqual(series.slice(0, 3), [
+    { date: "2026-12-01", production: 4, cumulative: 4, dailyNeeded: null, targetPace: null },
+    { date: "2026-12-02", production: null, cumulative: null, dailyNeeded: null, targetPace: null },
+    { date: "2026-12-03", production: 2, cumulative: null, dailyNeeded: null, targetPace: null },
   ]);
+  assert.equal(series.at(-1).date, "2026-12-31");
 });
 
-test("uses Home Assistant's time zone to assign statistic days", () => {
+test("lists the current month and previous months across a year boundary", () => {
+  const options = buildMonthOptions(new Date("2027-01-15T12:00:00Z"), "UTC", 3);
+
+  assert.deepEqual(options, ["2027-01", "2026-12", "2026-11"]);
+});
+
+test("assigns statistics to days using Home Assistant's time zone", () => {
   const rows = [
     { start: Date.parse("2026-12-01T00:00:00Z"), change: 3 },
     { start: Date.parse("2026-12-01T08:00:00Z"), change: 6 },
   ];
 
-  const series = buildDailySeries(rows, new Date("2026-12-02T12:00:00Z"), 7, "America/Los_Angeles");
+  const series = buildMonthlySeries(rows, "2026-12", "America/Los_Angeles");
 
-  assert.equal(series.at(-2).date, "2026-12-01");
-  assert.equal(series.at(-2).production, 6);
-  assert.equal(series.at(-1).date, "2026-12-02");
+  assert.equal(series[0].production, 6);
+  assert.equal(series[0].cumulative, 6);
+});
+
+test("calculates daily yield needed and future target pace from the selected month's target", () => {
+  const rows = [
+    { start: Date.parse("2026-02-01T00:00:00Z"), change: 5 },
+    { start: Date.parse("2026-02-02T00:00:00Z"), change: 10 },
+  ];
+
+  const series = buildMonthlySeries(
+    rows,
+    "2026-02",
+    "UTC",
+    290,
+    new Date("2026-02-02T12:00:00Z"),
+  );
+
+  assert.equal(series[0].dailyNeeded, 290 / 28);
+  assert.equal(series[0].targetPace, 290 / 28);
+  assert.equal(series[1].cumulative, 15);
+  assert.equal(series[1].dailyNeeded, (290 - 5) / 27);
+  assert.equal(series[2].production, null);
+  assert.equal(series[2].dailyNeeded, (290 - 15) / 26);
+  assert.equal(series[27].targetPace, 290);
+});
+
+test("sets the daily requirement to zero after the target is exceeded", () => {
+  const series = buildMonthlySeries(
+    [{ start: Date.parse("2026-04-01T00:00:00Z"), change: 200 }],
+    "2026-04",
+    "UTC",
+    100,
+    new Date("2026-04-01T12:00:00Z"),
+  );
+
+  assert.equal(series[0].dailyNeeded, 100 / 30);
+  assert.equal(series[1].dailyNeeded, 0);
+});
+
+test("validates a full set of non-negative monthly targets", () => {
+  const targets = Object.fromEntries(
+    Array.from({ length: 12 }, (_, index) => [String(index + 1).padStart(2, "0"), 100]),
+  );
+
+  assert.deepEqual(validateMonthlyTargets(targets), targets);
+  assert.throws(() => validateMonthlyTargets({ "01": 100 }), /month keys "01" through "12"/);
+  assert.throws(
+    () => validateMonthlyTargets({ ...targets, "02": -1 }),
+    /month keys "01" through "12"/,
+  );
 });

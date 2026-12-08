@@ -3,3 +3,18 @@ type: custom:solar-production-card
 entity: sensor.solar_panel_production_kwh
 title: Solar production
 months_to_show: 24
+# Uncomment and replace these example values with your monthly targets.
+# Values use the same energy unit as the sensor (for example, kWh).
+# monthly_targets:
+#   "01": 100
+#   "02": 120
+#   "03": 180
+#   "04": 250
+#   "05": 320
+#   "06": 350
+#   "07": 360
+#   "08": 330
+#   "09": 260
+#   "10": 190
+#   "11": 130
+#   "12": 100

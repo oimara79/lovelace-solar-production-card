@@ -1,6 +1,6 @@
 # Solar Production Card
 
-A standalone Home Assistant Lovelace card for a cumulative solar-energy sensor. It draws every day of the selected calendar month as bars and cumulative production as a line on a second scale. A month selector defaults to the current month and includes the previous 23 months. It uses Home Assistant's built-in long-term statistics API; no charting card, helper sensor, or runtime library is required.
+A standalone Home Assistant Lovelace card for a cumulative solar-energy sensor. It draws every day of the selected calendar month as bars and cumulative production as a line on a second scale. Optional month-specific targets add a daily-needed line and a cumulative target-pace line. A month selector defaults to the current month and includes the previous 23 months. It uses Home Assistant's built-in long-term statistics API; no charting card, helper sensor, or runtime library is required.
 
 ## Requirements
 
@@ -9,6 +9,8 @@ A standalone Home Assistant Lovelace card for a cumulative solar-energy sensor. 
 - Statistics available for the source sensor. Home Assistant creates these automatically for eligible sensors; check **Developer tools → Statistics** if the card reports that statistics are unavailable.
 
 The card requests daily `change` statistics for the source entity and renders the selected month from its first through its last calendar day. The current month includes future dates, which remain blank until statistics are available. The cumulative line starts at the beginning of the selected month. Dates are interpreted in Home Assistant's configured time zone. Missing statistics are shown as gaps rather than assumed to be zero.
+
+When `monthly_targets` is configured, the daily-needed line shows the average production required per remaining day to meet that month's target. The target-pace line shows the ideal cumulative total for each day, increasing evenly from zero to the monthly target. Both target lines use the same unit as the source sensor.
 
 ## Install with HACS
 
@@ -28,13 +30,29 @@ type: custom:solar-production-card
 entity: sensor.solar_panel_production_kwh
 title: Solar production
 months_to_show: 24
+monthly_targets:
+  "01": 100
+  "02": 120
+  "03": 180
+  "04": 250
+  "05": 320
+  "06": 350
+  "07": 360
+  "08": 330
+  "09": 260
+  "10": 190
+  "11": 130
+  "12": 100
 ```
+
+The target values above are illustrative; replace them with your expected yields. If you omit `monthly_targets`, the card shows only actual production. If supplied, include a non-negative numeric target for every quoted month key from `"01"` through `"12"`.
 
 | Option | Required | Default | Description |
 | --- | --- | --- | --- |
 | `entity` | Yes | — | Entity ID of the cumulative energy sensor. |
 | `title` | No | `Solar production` | Card title. |
 | `months_to_show` | No | `24` | Number of month choices in the dropdown, including the current month. Set from 1 to 120. |
+| `monthly_targets` | No | — | Map of `"01"`–`"12"` to that month's target energy, in the sensor's unit. |
 | `unit` | No | Sensor unit or `kWh` | Override the unit displayed in labels and tooltips. |
 
 ## Development
