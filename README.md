@@ -1,6 +1,6 @@
 # Solar Production Card
 
-A standalone Home Assistant Lovelace card for a cumulative solar-energy sensor. It draws every day of the selected calendar month as bars and cumulative production as a line on a second scale. Optional month-specific targets add a daily-needed line and a cumulative target-pace line. A month selector defaults to the current month and includes the previous 23 months. It uses Home Assistant's built-in long-term statistics API; no charting card, helper sensor, or runtime library is required.
+A standalone Home Assistant Lovelace card for a cumulative solar-energy sensor. It draws every day of the selected calendar month as bars and cumulative production as a line on a second scale. Optional month-specific targets add a daily-needed line and a cumulative target-pace line. The month picker is optional and hidden by default; when enabled, it defaults to the current month and includes the previous 23 months. It uses Home Assistant's built-in long-term statistics API; no charting card, helper sensor, or runtime library is required.
 
 ## Requirements
 
@@ -31,6 +31,7 @@ Copy `solar-production-card.js` into your Home Assistant `config/www` directory.
 type: custom:solar-production-card
 entity: sensor.solar_panel_production_kwh
 title: Solar production
+show_month_picker: true
 months_to_show: 24
 monthly_targets:
   "01": 100
@@ -53,7 +54,8 @@ The target values above are illustrative; replace them with your expected yields
 | --- | --- | --- | --- |
 | `entity` | Yes | — | Entity ID of the cumulative energy sensor. |
 | `title` | No | `Solar production` | Card title. |
-| `months_to_show` | No | `24` | Number of month choices in the dropdown, including the current month. Set from 1 to 120. |
+| `show_month_picker` | No | `false` | Show a month selector. When disabled, the card always displays the current month. |
+| `months_to_show` | No | `24` | Number of month choices when the picker is enabled, including the current month. Set from 1 to 120. |
 | `monthly_targets` | No | — | Map of `"01"`–`"12"` to that month's target energy, in the sensor's unit. |
 | `unit` | No | Sensor unit or `kWh` | Override the unit displayed in labels and tooltips. |
 

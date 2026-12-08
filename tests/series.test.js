@@ -5,6 +5,7 @@ import {
   buildMonthOptions,
   buildMonthlySeries,
   calculateTargetPerformance,
+  resolveDisplayedMonth,
   validateMonthlyTargets,
 } from "../solar-production-card.js";
 
@@ -46,6 +47,12 @@ test("lists the current month and previous months across a year boundary", () =>
   const options = buildMonthOptions(new Date("2027-01-15T12:00:00Z"), "UTC", 3);
 
   assert.deepEqual(options, ["2027-01", "2026-12", "2026-11"]);
+});
+
+test("uses the current month unless the month picker is enabled", () => {
+  assert.equal(resolveDisplayedMonth("2026-12", "2026-11", false), "2026-12");
+  assert.equal(resolveDisplayedMonth("2026-12", "2026-11", true), "2026-11");
+  assert.equal(resolveDisplayedMonth("2026-12", undefined, true), "2026-12");
 });
 
 test("assigns statistics to days using Home Assistant's time zone", () => {

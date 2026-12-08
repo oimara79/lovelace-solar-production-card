@@ -30,6 +30,10 @@ export function buildMonthOptions(now, timeZone, count = DEFAULT_MONTHS_TO_SHOW)
   return Array.from({ length: count }, (_, index) => shiftMonthKey(currentMonth, -index));
 }
 
+export function resolveDisplayedMonth(currentMonth, selectedMonth, showMonthPicker) {
+  return showMonthPicker && selectedMonth ? selectedMonth : currentMonth;
+}
+
 export function buildMonthlySeries(rows, monthKey, timeZone, monthlyTarget, now = new Date()) {
   const changes = new Map();
   const today = localDateKey(now, timeZone);
@@ -159,6 +163,7 @@ class SolarProductionCard extends CardElementBase {
         .performance.ahead { color: var(--success-color, #43a047); }
         .performance.behind { color: var(--error-color, #db4437); }
         .toolbar { align-items: center; display: flex; gap: 8px; justify-content: flex-end; margin-top: 12px; }
+        .toolbar[hidden] { display: none; }
         .toolbar label { color: var(--secondary-text-color); font-size: .85rem; }
         select { background: var(--card-background-color); border: 1px solid var(--divider-color); border-radius: 4px; color: var(--primary-text-color); font: inherit; max-width: 100%; padding: 6px 10px; }
         .legend { color: var(--secondary-text-color); display: flex; flex-wrap: wrap; font-size: .8rem; gap: 16px; margin: 14px 0 0; }
@@ -166,12 +171,14 @@ class SolarProductionCard extends CardElementBase {
         .bar-key { background: var(--info-color, #44739e); border-radius: 2px; height: 10px; width: 10px; }
         .line-key { background: var(--warning-color, #f0b400); border-radius: 2px; height: 3px; width: 16px; }
         .target-key { border-top: 2px dashed var(--success-color, #43a047); height: 0; width: 18px; }
+        .pace-key { border-top: 2px dashed var(--warning-color, #f0b400); height: 0; width: 18px; }
         svg { display: block; height: auto; overflow: visible; width: 100%; }
         .grid { stroke: var(--divider-color); stroke-width: 1; }
         .axis, .date-label { fill: var(--secondary-text-color); font-family: var(--paper-font-body1_-_font-family, sans-serif); font-size: 11px; }
         .bar { fill: var(--info-color, #44739e); opacity: .8; }
         .line { fill: none; stroke: var(--warning-color, #f0b400); stroke-linecap: round; stroke-linejoin: round; stroke-width: 2.5; }
         .target-line { fill: none; stroke: var(--success-color, #43a047); stroke-dasharray: 6 4; stroke-width: 2; }
+        .pace-line { fill: none; stroke: var(--warning-color, #f0b400); stroke-dasharray: 6 4; stroke-width: 2; }
         .line-point { fill: var(--warning-color, #f0b400); }
         .empty, .error { color: var(--secondary-text-color); margin: 24px 0; text-align: center; }
         .error { color: var(--error-color, #db4437); }
@@ -200,6 +207,9 @@ class SolarProductionCard extends CardElementBase {
     `;
 
     this.shadowRoot.querySelector("#month-select").addEventListener("change", (event) => {
+      if (!this._config?.show_month_picker) {
+        return;
+      }
       this._selectedMonth = event.target.value;
       this._series = undefined;
       this._error = undefined;
@@ -223,9 +233,18 @@ class SolarProductionCard extends CardElementBase {
     if (config.title !== undefined && typeof config.title !== "string") {
       throw new Error("Solar Production Card: 'title' must be a string.");
     }
+    const showMonthPicker = config.show_month_picker ?? false;
+    if (typeof showMonthPicker !== "boolean") {
+      throw new Error("Solar Production Card: 'show_month_picker' must be true or false.");
+    }
     const monthlyTargets = validateMonthlyTargets(config.monthly_targets);
 
-    this._config = { ...config, months_to_show: monthsToShow, monthly_targets: monthlyTargets };
+    this._config = {
+      ...config,
+      months_to_show: monthsToShow,
+      show_month_picker: showMonthPicker,
+      monthly_targets: monthlyTargets,
+    };
     this._series = undefined;
     this._error = undefined;
     this._loadKey = undefined;
@@ -277,7 +296,11 @@ class SolarProductionCard extends CardElementBase {
     const now = new Date();
     const currentState = this._hass.states[this._config.entity];
     const currentMonth = localDateKey(now, timeZone).slice(0, 7);
-    const monthKey = this._selectedMonth || currentMonth;
+    const monthKey = resolveDisplayedMonth(
+      currentMonth,
+      this._selectedMonth,
+      this._config.show_month_picker,
+    );
     const monthlyTarget = this._config.monthly_targets?.[monthKey.slice(5, 7)];
     const loadKey = [
       this._config.entity,
@@ -339,17 +362,20 @@ class SolarProductionCard extends CardElementBase {
     const chart = this.shadowRoot.querySelector(".chart");
     const legend = this.shadowRoot.querySelector(".legend");
     const monthSelector = this.shadowRoot.querySelector("#month-select");
+    const monthToolbar = this.shadowRoot.querySelector(".toolbar");
     const entity = this._hass?.states[this._config.entity];
     const unit = this._config.unit || entity?.attributes?.unit_of_measurement || "kWh";
     const language = this._hass?.locale?.language || navigator.language;
     const timeZone = this._hass?.config?.time_zone || "UTC";
-    const monthOptions = buildMonthOptions(
-      new Date(),
-      timeZone,
-      this._config.months_to_show,
-    );
+    const currentMonth = localDateKey(new Date(), timeZone).slice(0, 7);
+    monthToolbar.hidden = !this._config.show_month_picker;
+    const monthOptions = this._config.show_month_picker
+      ? buildMonthOptions(new Date(), timeZone, this._config.months_to_show)
+      : [currentMonth];
     const monthOptionsKey = `${language}|${monthOptions.join("|")}`;
-    if (!this._selectedMonth || !monthOptions.includes(this._selectedMonth)) {
+    if (!this._config.show_month_picker) {
+      this._selectedMonth = currentMonth;
+    } else if (!this._selectedMonth || !monthOptions.includes(this._selectedMonth)) {
       this._selectedMonth = monthOptions[0];
     }
     if (this._monthOptionsKey !== monthOptionsKey) {
@@ -461,7 +487,7 @@ class SolarProductionCard extends CardElementBase {
       legend.append(
         this._legendItem("target-key", "Daily yield needed"),
         this._legendItem("line-key", "Cumulative actual"),
-        this._legendItem("target-key", "Monthly target pace"),
+        this._legendItem("pace-key", "Monthly target pace"),
       );
     } else {
       legend.append(this._legendItem("line-key", "Cumulative energy"));
@@ -597,7 +623,7 @@ class SolarProductionCard extends CardElementBase {
 
     if (monthlyTarget !== undefined) {
       drawLine("dailyNeeded", dailyTop, "target-line");
-      drawLine("targetPace", cumulativeTop, "target-line");
+      drawLine("targetPace", cumulativeTop, "pace-line");
     }
     drawLine("cumulative", cumulativeTop, "line");
 
